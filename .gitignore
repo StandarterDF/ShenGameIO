@@ -1,0 +1,20 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Local test artifacts / scratch files
+tmp/
+.tmp/
+test_out/
+
+# Tool caches
+.playwright-mcp/
+.ruff_cache/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

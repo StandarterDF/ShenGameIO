@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#10171a">
+  <meta name="description" content="SHENZHEN SOLITAIRE — веб-версия карточной мини-игры из SHENZHEN I/O: 40 карт, три масти, драконы и цветок.">
+  <title>SHENZHEN SOLITAIRE</title>
+  <link rel="icon" type="image/png" href="assets/icons/favicon.png">
+  <link rel="preload" as="image" href="assets/bg/office-city.webp">
+  <link rel="preload" as="image" href="assets/cards/card_back_locked.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="viewport">
+    <div id="stage" aria-label="SHENZHEN SOLITAIRE">
+      <!-- Office window backdrop -->
+      <div class="scene-bg" aria-hidden="true">
+        <div class="scene-bg__photo"></div>
+        <div class="scene-bg__grade"></div>
+        <div class="scene-bg__vignette"></div>
+        <div class="scene-bg__grain"></div>
+      </div>
+
+      <div class="scene-caption scene-caption--left" aria-hidden="true">
+        <span class="scene-caption__mark">深</span>
+        <span class="scene-caption__lines">SHENZHEN<br>SOLITAIRE</span>
+      </div>
+
+      <div class="scene-controls">
+        <button id="btn-music" class="scene-chip" type="button" aria-pressed="true" title="Музыка (M)" aria-label="Переключить музыку">
+          <span class="scene-chip__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l11-2v13"></path>
+              <circle cx="6" cy="18" r="3"></circle>
+              <circle cx="17" cy="16" r="3"></circle>
+              <path class="scene-chip__slash" d="M3 3l18 18"></path>
+            </svg>
+          </span>
+          <span class="scene-chip__label" id="music-label">MUSIC ON</span>
+        </button>
+      </div>
+
+      <!-- Main game window -->
+      <section id="game-window" aria-label="Игровое поле">
+        <div class="frame-topline" aria-hidden="true"></div>
+        <div class="frame-left" aria-hidden="true">
+          <i class="screw screw--a"></i>
+          <i class="screw screw--b"></i>
+          <i class="screw screw--c"></i>
+          <i class="screw screw--d"></i>
+          <i class="screw screw--e"></i>
+          <i class="screw screw--f"></i>
+        </div>
+
+        <div id="table">
+          <div class="felt" aria-hidden="true"></div>
+          <div class="felt-grain" aria-hidden="true"></div>
+          <div class="table-vignette" aria-hidden="true"></div>
+
+          <div id="slots-layer" aria-hidden="true"></div>
+
+          <!-- Wooden dragon buttons -->
+          <button class="dragon-btn" id="dragon-red" data-color="red" type="button" aria-label="Собрать красных драконов (中)" title="Собрать красных драконов">
+            <img src="assets/icons/button_red_up.png" alt="" draggable="false">
+          </button>
+          <button class="dragon-btn" id="dragon-green" data-color="green" type="button" aria-label="Собрать зелёных драконов (發)" title="Собрать зелёных драконов">
+            <img src="assets/icons/button_green_up.png" alt="" draggable="false">
+          </button>
+          <button class="dragon-btn" id="dragon-white" data-color="white" type="button" aria-label="Собрать белых драконов" title="Собрать белых драконов">
+            <img src="assets/icons/button_white_up.png" alt="" draggable="false">
+          </button>
+
+          <div id="cards-layer"></div>
+
+          <!-- End-of-deal overlays live on the felt -->
+          <div id="board-overlay" class="board-overlay is-hidden" aria-live="polite">
+            <div class="board-overlay__scrim"></div>
+            <div class="board-overlay__panel" role="dialog" aria-modal="false" aria-labelledby="board-overlay-title">
+              <div class="board-overlay__ornament" aria-hidden="true">❖</div>
+              <h2 id="board-overlay-title" class="board-overlay__title">DEAL COMPLETE</h2>
+              <p id="board-overlay-text" class="board-overlay__text"></p>
+              <div class="board-overlay__actions">
+                <button id="overlay-new" class="chip-btn chip-btn--overlay" type="button">
+                  <span class="chip-btn__accent"></span><span class="chip-btn__label">NEW GAME</span>
+                </button>
+                <button id="overlay-retry" class="chip-btn chip-btn--overlay chip-btn--secondary" type="button">
+                  <span class="chip-btn__accent"></span><span class="chip-btn__label">RETRY DEAL</span>
+                </button>
+              </div>
+              <p id="board-overlay-hint" class="board-overlay__hint"></p>
+            </div>
+          </div>
+
+          <div id="sr-status" class="sr-only" role="status" aria-live="polite"></div>
+        </div>
+
+        <!-- Bottom control bar -->
+        <div class="bottom-bar">
+          <div class="win-counter" title="Сыграно побед">
+            <span class="win-counter__label">WIN COUNT</span>
+            <span class="win-counter__field" id="win-count" aria-live="polite">0</span>
+          </div>
+          <button id="btn-instructions" class="chip-btn chip-btn--instructions" type="button">
+            <span class="chip-btn__accent"></span><span class="chip-btn__label">INSTRUCTIONS</span>
+          </button>
+          <button id="btn-new-game" class="chip-btn chip-btn--new" type="button">
+            <span class="chip-btn__accent"></span><span class="chip-btn__label">NEW GAME</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="scene-foot scene-foot--left" aria-hidden="true">
+        <span><kbd>Drag</kbd> or <kbd>Click</kbd> to move</span>
+        <span class="dot">·</span>
+        <span><kbd>N</kbd> new deal</span>
+        <span class="dot">·</span>
+        <span><kbd>R</kbd> retry</span>
+        <span class="dot">·</span>
+        <span><kbd>I</kbd> rules</span>
+      </div>
+      <div class="scene-foot scene-foot--right" aria-hidden="true">
+        A faithful web recreation · Original game by Zachtronics
+      </div>
+
+      <!-- Instructions manual -->
+      <div id="manual" class="manual is-hidden" role="dialog" aria-modal="true" aria-labelledby="manual-title" aria-hidden="true">
+        <div class="manual__backdrop" data-manual-close></div>
+        <div class="manual__frame">
+          <div class="manual__top">
+            <div class="manual__brand">
+              <span class="manual__seal" aria-hidden="true">深</span>
+              <div>
+                <div class="manual__kicker">SHENZHEN SOLITAIRE</div>
+                <h2 class="manual__title" id="manual-title">HOW TO PLAY</h2>
+              </div>
+            </div>
+            <div class="manual__tools">
+              <div class="lang-switch" role="group" aria-label="Язык инструкции">
+                <button type="button" class="lang-switch__btn is-active" data-lang="ru">RU</button>
+                <button type="button" class="lang-switch__btn" data-lang="en">EN</button>
+              </div>
+              <button type="button" class="manual__close" data-manual-close aria-label="Закрыть инструкцию" title="Закрыть (Esc)">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="manual__body">
+            <div class="manual__pages" id="manual-pages"></div>
+            <aside class="manual__art" id="manual-art" aria-hidden="true"></aside>
+          </div>
+
+          <div class="manual__footer">
+            <div class="manual__dots" id="manual-dots" role="tablist" aria-label="Страницы инструкции"></div>
+            <div class="manual__nav">
+              <button type="button" class="manual-nav-btn manual-nav-btn--ghost" id="manual-prev">
+                <span aria-hidden="true">‹</span><span id="manual-prev-label">BACK</span>
+              </button>
+              <span class="manual__counter" id="manual-counter">1 / 4</span>
+              <button type="button" class="manual-nav-btn" id="manual-next">
+                <span id="manual-next-label">NEXT</span><span aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="fatal" class="fatal is-hidden" role="alert"></div>
+    </div>
+  </div>
+
+  <noscript>
+    <div style="color:#eee;background:#10171a;padding:40px;font-family:sans-serif;text-align:center">
+      Для игры нужен включённый JavaScript.
+    </div>
+  </noscript>
+
+  <script src="js/game.js"></script>
+</body>
+</html>
