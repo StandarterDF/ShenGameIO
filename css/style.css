@@ -109,14 +109,28 @@ button:focus-visible {
     radial-gradient(120% 90% at 50% 40%, #1a2528 0%, #0c1214 65%, #070a0b 100%);
 }
 
+/* Invisible probe used by fitStage() to read the notch / home-indicator
+   safe-area insets as plain pixel values. */
+#safe-probe {
+  position: fixed;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
 #stage {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 1920px;
-  height: 1080px;
+  width: var(--stage-w, 1920px);
+  height: var(--stage-h, 1080px);
   transform-origin: 50% 50%;
-  transform: translate(-50%, -50%) scale(var(--stage-scale, 1));
+  transform:
+    translate(calc(-50% + var(--stage-shift-x, 0px)), calc(-50% + var(--stage-shift-y, 0px)))
+    scale(var(--stage-scale, 1));
   overflow: hidden;
   background: #0a1214;
   user-select: none;
@@ -501,8 +515,8 @@ button:focus-visible {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 74px;
-  height: 95px;
+  width: calc(var(--top-card-w, 122px) * 0.606);
+  height: calc(var(--top-card-h, 237px) * 0.4);
   transform: translate(-50%, -50%);
   background: url("../assets/icons/flower_watermark.png") center / contain no-repeat;
   opacity: 0.5;
@@ -631,8 +645,8 @@ button:focus-visible {
   position: absolute;
   left: 0;
   top: 0;
-  width: 122px;
-  height: 237px;
+  width: var(--card-w, 122px);
+  height: var(--card-h, 237px);
   transform-origin: 0 0;
   pointer-events: auto;
   cursor: grab;
@@ -1896,6 +1910,414 @@ button:focus-visible {
 
 .fatal.is-hidden {
   display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Mobile layouts (portrait 4×2 tableau / landscape 8-column tableau)
+   Geometry boxes, card sizes and slots are set inline by js/game.js;
+   this block only re-skins the chrome for touch screens.
+   -------------------------------------------------------------------------- */
+#stage.is-mobile .scene-caption,
+#stage.is-mobile .scene-foot,
+#stage.is-mobile .frame-left,
+#stage.is-mobile .frame-topline,
+#stage.is-mobile .scene-controls {
+  display: none;
+}
+
+#stage.is-mobile #game-window {
+  border-radius: 4px;
+  box-shadow:
+    0 14px 30px rgba(0, 0, 0, 0.5),
+    0 4px 10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+}
+
+#stage.is-mobile #table {
+  border-radius: 0;
+}
+
+#stage.is-mobile .slot {
+  border-radius: 5px;
+}
+
+#stage.is-mobile .slot--tray {
+  background-size: 14px 14px, 100% 100%;
+}
+
+#stage.is-mobile .dragon-btn.is-ready {
+  cursor: pointer;
+}
+
+/* Bottom bar becomes a touch-friendly flex row; the music chip is moved
+   here from the scene corner by the script. */
+#stage.is-mobile .bottom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+}
+
+#stage.is-mobile .bottom-bar > * {
+  position: relative;
+  left: auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+}
+
+#stage.is-mobile .win-counter {
+  flex: 0 0 200px;
+  width: 200px;
+  height: 76px;
+  padding: 0 8px 0 12px;
+}
+
+#stage.is-mobile .win-counter__label {
+  font-size: 19px;
+  letter-spacing: 0.5px;
+  color: #b6c1c4;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
+}
+
+#stage.is-mobile .win-counter__field {
+  width: 74px;
+  height: 42px;
+  font-size: 27px;
+}
+
+#stage.is-mobile .chip-btn {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 300px;
+  min-width: 0;
+  height: 80px;
+  border-radius: 4px;
+  touch-action: manipulation;
+}
+
+#stage.is-mobile .chip-btn__accent {
+  height: 10px;
+}
+
+#stage.is-mobile .chip-btn__label {
+  margin-top: 12px;
+  font-size: 24px;
+  line-height: 56px;
+  letter-spacing: 0.5px;
+}
+
+#stage.is-mobile .bottom-bar .scene-chip {
+  flex: 0 0 auto;
+  height: 78px;
+  padding: 0 16px;
+  border-radius: 4px;
+  font-size: 22px;
+  letter-spacing: 0.6px;
+  gap: 8px;
+  touch-action: manipulation;
+  background: linear-gradient(180deg, rgba(56, 74, 82, 0.96) 0%, rgba(38, 54, 61, 0.96) 100%);
+  border-color: rgba(16, 25, 29, 0.8);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 2px 4px rgba(0, 0, 0, 0.26);
+}
+
+#stage.is-mobile .bottom-bar .scene-chip__icon {
+  width: 28px;
+  height: 28px;
+}
+
+#stage.is-mobile .bottom-bar .scene-chip__icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+#stage.is-mobile.is-portrait .bottom-bar .scene-chip {
+  min-width: 78px;
+  padding: 0 12px;
+  justify-content: center;
+}
+
+#stage.is-mobile.is-portrait .bottom-bar .scene-chip__label {
+  display: none;
+}
+
+/* End-of-deal panel scaled for phone readability and taps. */
+#stage.is-mobile .board-overlay__panel {
+  width: min(640px, 90%);
+  padding: 40px 34px 34px;
+}
+
+#stage.is-mobile .board-overlay__ornament {
+  font-size: 30px;
+  margin-bottom: 14px;
+  letter-spacing: 14px;
+  padding-left: 14px;
+}
+
+#stage.is-mobile .board-overlay__title {
+  font-size: 58px;
+  letter-spacing: 3px;
+}
+
+#stage.is-mobile .board-overlay__text {
+  margin: 18px 0 28px;
+  font-size: 29px;
+  line-height: 1.4;
+}
+
+#stage.is-mobile .board-overlay__actions {
+  gap: 16px;
+}
+
+#stage.is-mobile .chip-btn--overlay {
+  flex: 1 1 0;
+  width: auto;
+  max-width: none;
+  height: 78px;
+}
+
+#stage.is-mobile .chip-btn--overlay .chip-btn__label {
+  margin-top: 10px;
+  font-size: 25px;
+  line-height: 58px;
+}
+
+#stage.is-mobile .board-overlay__hint {
+  margin-top: 22px;
+  font-size: 22px;
+  line-height: 1.35;
+}
+
+/* Instructions manual: full-screen sheet with large type and scrollable pages. */
+#stage.is-mobile .manual__frame {
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+}
+
+#stage.is-mobile .manual__top {
+  flex: 0 0 108px;
+  height: 108px;
+  padding: 12px 20px 0 24px;
+}
+
+#stage.is-mobile .manual__top::before {
+  height: 10px;
+}
+
+#stage.is-mobile .manual__brand {
+  gap: 16px;
+}
+
+#stage.is-mobile .manual__seal {
+  width: 58px;
+  height: 58px;
+  font-size: 34px;
+}
+
+#stage.is-mobile .manual__kicker {
+  font-size: 16px;
+  letter-spacing: 2.2px;
+  margin-bottom: 2px;
+}
+
+#stage.is-mobile .manual__title {
+  font-size: 38px;
+  letter-spacing: 1.5px;
+}
+
+#stage.is-mobile .manual__tools {
+  gap: 14px;
+}
+
+#stage.is-mobile .lang-switch {
+  height: 78px;
+  padding: 4px;
+}
+
+#stage.is-mobile .lang-switch__btn {
+  min-width: 58px;
+  padding: 0 12px;
+  font-size: 24px;
+  letter-spacing: 0.8px;
+}
+
+#stage.is-mobile .manual__close {
+  width: 78px;
+  height: 78px;
+}
+
+#stage.is-mobile .manual__close svg {
+  width: 34px;
+  height: 34px;
+}
+
+#stage.is-mobile .manual__body {
+  padding: 16px;
+  gap: 0;
+}
+
+#stage.is-mobile .manual__art {
+  display: none;
+}
+
+#stage.is-mobile .manual__pages {
+  padding: 34px 30px 28px 42px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(91, 73, 44, 0.45) transparent;
+}
+
+#stage.is-mobile .manual__pages::before {
+  left: 20px;
+}
+
+#stage.is-mobile .page {
+  height: auto;
+  min-height: 100%;
+}
+
+#stage.is-mobile .page__eyebrow {
+  gap: 13px;
+  margin-bottom: 14px;
+  font-size: 24px;
+  letter-spacing: 2px;
+}
+
+#stage.is-mobile .page__eyebrow::before {
+  width: 34px;
+  height: 3px;
+}
+
+#stage.is-mobile .page__h {
+  margin-bottom: 20px;
+  font-size: 52px;
+  line-height: 1.08;
+}
+
+#stage.is-mobile .page__lead {
+  margin-bottom: 20px;
+  font-size: 30px;
+  line-height: 1.42;
+}
+
+#stage.is-mobile .page p {
+  margin-bottom: 16px;
+  font-size: 27px;
+  line-height: 1.45;
+}
+
+#stage.is-mobile .page__list {
+  gap: 13px;
+  margin: 4px 0 20px;
+}
+
+#stage.is-mobile .page__list li {
+  padding-left: 34px;
+  font-size: 27px;
+  line-height: 1.4;
+}
+
+#stage.is-mobile .page__list li::before {
+  left: 4px;
+  top: 14px;
+  width: 11px;
+  height: 11px;
+}
+
+#stage.is-mobile .page__note {
+  margin-top: 22px !important;
+  padding: 18px 20px 18px 22px;
+  border-left-width: 5px;
+  font-size: 25px !important;
+  line-height: 1.4 !important;
+}
+
+#stage.is-mobile .page__chips {
+  gap: 10px;
+  margin: 4px 0 20px;
+}
+
+#stage.is-mobile .page__chip {
+  gap: 8px;
+  padding: 8px 14px 9px;
+  font-size: 24px;
+  border-radius: 4px;
+}
+
+#stage.is-mobile .page__keys {
+  gap: 12px 22px;
+  margin: 6px 0 22px;
+  font-size: 24px;
+}
+
+#stage.is-mobile .page__keys span {
+  white-space: normal;
+}
+
+#stage.is-mobile .page__keys kbd,
+#stage.is-mobile .page kbd {
+  min-width: 38px;
+  padding: 2px 9px 3px;
+  margin-right: 6px;
+  font-size: 22px;
+}
+
+#stage.is-mobile .manual__footer {
+  flex: 0 0 108px;
+  height: 108px;
+  padding: 0 20px;
+}
+
+#stage.is-mobile .manual__dots {
+  gap: 2px;
+}
+
+#stage.is-mobile .manual__dot {
+  width: 56px;
+  height: 56px;
+}
+
+#stage.is-mobile .manual__dot::after {
+  width: 14px;
+  height: 14px;
+}
+
+#stage.is-mobile .manual__nav {
+  gap: 10px;
+}
+
+#stage.is-mobile .manual__counter {
+  min-width: 58px;
+  font-size: 26px;
+}
+
+#stage.is-mobile .manual-nav-btn {
+  height: 78px;
+  min-width: 130px;
+  padding: 0 20px;
+  gap: 8px;
+  font-size: 26px;
+  letter-spacing: 0.6px;
+  border-radius: 4px;
+  touch-action: manipulation;
+}
+
+#stage.is-mobile .manual-nav-btn span[aria-hidden] {
+  font-size: 32px;
+}
+
+#stage.is-mobile .fatal {
+  width: min(640px, 88%);
+  padding: 34px 32px;
+  font-size: 28px;
 }
 
 /* --------------------------------------------------------------------------

@@ -11,18 +11,9 @@
   // ---------------------------------------------------------------------------
   // Constants and static deck
   // ---------------------------------------------------------------------------
-  const CARD_W = 122;
-  const CARD_H = 237;
-  const STACK_GAP = 30;
-  const TABLE_W = 1277;
-  const TABLE_H = 803;
-
-  const TRAY_X = [46, 198, 350, 502, 654, 806, 958, 1110];
-  const SPARE_X = [46, 198, 350];
-  const OUT_X = [806, 958, 1110];
-  const FLOWER_X = 614;
-  const TOP_Y = 18;
-  const TRAY_Y = 282;
+  // Geometry lives in the active layout object `L` (desktop 1920×1080 stage,
+  // or a dedicated portrait / landscape phone stage). See "Geometry & layouts".
+  const CARD_ASPECT = 237 / 122;
 
   const LOCKED_SCALE = 0.955;
   const LOCKED_Y_STEP = 4.2;
@@ -373,15 +364,22 @@
   // ---------------------------------------------------------------------------
   const ui = {
     stage: $("#stage"),
+    window: $("#game-window"),
     table: $("#table"),
     slotsLayer: $("#slots-layer"),
     cardsLayer: $("#cards-layer"),
+    bottomBar: $(".bottom-bar"),
+    sceneControls: $(".scene-controls"),
     winCount: $("#win-count"),
     btnNew: $("#btn-new-game"),
     btnInstructions: $("#btn-instructions"),
     btnMusic: $("#btn-music"),
     musicLabel: $("#music-label"),
-    dragonBtns: {},
+    dragonBtns: {
+      red: $("#dragon-red"),
+      green: $("#dragon-green"),
+      white: $("#dragon-white"),
+    },
     overlay: $("#board-overlay"),
     overlayTitle: $("#board-overlay-title"),
     overlayText: $("#board-overlay-text"),
@@ -802,8 +800,235 @@
   sound.musicOn = readStore(STORE_MUSIC, "1") !== "0";
 
   // ---------------------------------------------------------------------------
-  // Geometry & positions
+  // Geometry & layouts
   // ---------------------------------------------------------------------------
+  // Desktop keeps the original 1920×1080 stage 1:1. Phones get dedicated
+  // stage profiles: portrait uses a 4×2 tableau with larger cards, landscape
+  // spreads the classic 8 columns across the wide screen. Geometry is kept in
+  // "stage pixels"; fitStage() scales the whole stage to the real viewport.
+  let L = null;
+
+  function makeDesktopLayout() {
+    const cardW = 122;
+    const cardH = 237;
+    const trayX = [46, 198, 350, 502, 654, 806, 958, 1110];
+    return {
+      mode: "desktop",
+      stageW: 1920,
+      stageH: 1080,
+      cardW,
+      cardH,
+      topCardW: cardW,
+      topCardH: cardH,
+      topScale: 1,
+      stackGap: 30,
+      topStackGap: 30,
+      tableW: 1277,
+      tableH: 803,
+      topY: 18,
+      spareX: [46, 198, 350],
+      outX: [806, 958, 1110],
+      flowerX: 614,
+      trayX,
+      trayRows: [{ y: 282, indexes: [0, 1, 2, 3, 4, 5, 6, 7] }],
+      trayRowOf: [0, 0, 0, 0, 0, 0, 0, 0],
+      trayPadX: 15,
+      trayPadTop: 28,
+      topHitPad: 8,
+      win: { left: 290, top: 106, width: 1362, height: 866 },
+      table: { left: 67, top: 2, width: 1277, height: 803 },
+      bar: { left: 67, top: 805, width: 1287, height: 60 },
+      dragon: { x: 496, y: [10, 92, 174], size: 80 },
+    };
+  }
+
+  function makePortraitLayout() {
+    const cardW = 157;
+    const cardH = Math.round(cardW * CARD_ASPECT);
+    const topCardW = 80;
+    const topCardH = Math.round(topCardW * CARD_ASPECT);
+    const topX = [11, 97, 183, 269, 355, 441, 527, 613];
+    const trayColX = [17, 188, 359, 530];
+    const trayX = trayColX.concat(trayColX);
+    return {
+      mode: "portrait",
+      stageW: 720,
+      stageH: 1560,
+      cardW,
+      cardH,
+      topCardW,
+      topCardH,
+      topScale: topCardW / cardW,
+      stackGap: 30,
+      topStackGap: 22,
+      tableW: 704,
+      tableH: 1453,
+      topY: 16,
+      spareX: topX.slice(0, 3),
+      outX: topX.slice(5, 8),
+      flowerX: topX[4],
+      trayX,
+      trayRows: [
+        { y: 205, indexes: [0, 1, 2, 3] },
+        { y: 790, indexes: [4, 5, 6, 7] },
+      ],
+      trayRowOf: [0, 0, 0, 0, 1, 1, 1, 1],
+      trayPadX: (trayColX[1] - trayColX[0] - cardW) / 2,
+      trayPadTop: 24,
+      topHitPad: 3,
+      win: { left: 6, top: 6, width: 708, height: 1548 },
+      table: { left: 2, top: 2, width: 704, height: 1435 },
+      bar: { left: 2, top: 1437, width: 704, height: 110 },
+      dragon: { x: topX[3] + (topCardW - 62) / 2, y: [8, 72, 136], size: 62 },
+    };
+  }
+
+  function makeLandscapeLayout() {
+    const cardW = 104;
+    const cardH = Math.round(cardW * CARD_ASPECT);
+    const startX = 229;
+    const step = 140;
+    const cols = Array.from({ length: 8 }, (_, i) => startX + i * step);
+    return {
+      mode: "landscape",
+      stageW: 1560,
+      stageH: 720,
+      cardW,
+      cardH,
+      topCardW: cardW,
+      topCardH: cardH,
+      topScale: 1,
+      stackGap: 21,
+      topStackGap: 22,
+      tableW: 1542,
+      tableH: 608,
+      topY: 12,
+      spareX: cols.slice(0, 3),
+      outX: cols.slice(5, 8),
+      flowerX: cols[4],
+      trayX: cols.slice(),
+      trayRows: [{ y: 236, indexes: [0, 1, 2, 3, 4, 5, 6, 7] }],
+      trayRowOf: [0, 0, 0, 0, 0, 0, 0, 0],
+      trayPadX: (step - cardW) / 2,
+      trayPadTop: 24,
+      topHitPad: 8,
+      win: { left: 6, top: 6, width: 1548, height: 708 },
+      table: { left: 3, top: 3, width: 1542, height: 608 },
+      bar: { left: 3, top: 611, width: 1542, height: 96 },
+      dragon: { x: cols[3] + (cardW - 70) / 2, y: [10, 83, 156], size: 70 },
+    };
+  }
+
+  function makeLayout(mode) {
+    if (mode === "portrait") return makePortraitLayout();
+    if (mode === "landscape") return makeLandscapeLayout();
+    return makeDesktopLayout();
+  }
+
+  function detectLayoutMode(vw, vh) {
+    const min = Math.min(vw || 1920, vh || 1080);
+    if (min <= 600) return (vh || 1080) >= (vw || 1920) ? "portrait" : "landscape";
+    return "desktop";
+  }
+
+  function syncMusicButton() {
+    if (!L || !ui.btnMusic) return;
+    const target = L.mode === "desktop" ? ui.sceneControls : ui.bottomBar;
+    if (target && ui.btnMusic.parentElement !== target) target.appendChild(ui.btnMusic);
+  }
+
+  function slotPosition(zone, index) {
+    switch (zone) {
+      case "spare":
+        return { x: L.spareX[index], y: L.topY, w: L.topCardW, h: L.topCardH };
+      case "flower":
+        return { x: L.flowerX, y: L.topY, w: L.topCardW, h: L.topCardH };
+      case "out":
+        return { x: L.outX[index], y: L.topY, w: L.topCardW, h: L.topCardH };
+      case "tray": {
+        const row = L.trayRows[L.trayRowOf[index]];
+        return { x: L.trayX[index], y: row.y, w: L.cardW, h: L.cardH };
+      }
+      default:
+        return { x: 0, y: 0, w: L.cardW, h: L.cardH };
+    }
+  }
+
+  function layoutSlots() {
+    if (!L) return;
+    for (const [key, el] of slotEls) {
+      const [zone, indexStr] = key.split(":");
+      const pos = slotPosition(zone, Number(indexStr));
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y}px`;
+      el.style.width = `${pos.w}px`;
+      el.style.height = `${pos.h}px`;
+    }
+  }
+
+  function applyLayout(next) {
+    L = next;
+    const stage = ui.stage;
+    stage.style.width = `${L.stageW}px`;
+    stage.style.height = `${L.stageH}px`;
+    stage.style.setProperty("--card-w", `${L.cardW}px`);
+    stage.style.setProperty("--card-h", `${L.cardH}px`);
+    stage.style.setProperty("--top-card-w", `${L.topCardW}px`);
+    stage.style.setProperty("--top-card-h", `${L.topCardH}px`);
+    stage.classList.toggle("is-mobile", L.mode !== "desktop");
+    stage.classList.toggle("is-portrait", L.mode === "portrait");
+    stage.classList.toggle("is-landscape", L.mode === "landscape");
+
+    const setBox = (el, box) => {
+      el.style.left = `${box.left}px`;
+      el.style.top = `${box.top}px`;
+      el.style.width = `${box.width}px`;
+      el.style.height = `${box.height}px`;
+    };
+    setBox(ui.window, L.win);
+    setBox(ui.table, L.table);
+    setBox(ui.bottomBar, L.bar);
+
+    for (let i = 0; i < DRAGON_ORDER.length; i += 1) {
+      const btn = ui.dragonBtns[DRAGON_ORDER[i]];
+      if (!btn) continue;
+      btn.style.left = `${L.dragon.x}px`;
+      btn.style.top = `${L.dragon.y[i]}px`;
+      btn.style.width = `${L.dragon.size}px`;
+      btn.style.height = `${L.dragon.size}px`;
+    }
+
+    syncMusicButton();
+    layoutSlots();
+  }
+
+  function syncCardPositions() {
+    if (!L) return;
+    for (const id of ALL_IDS) {
+      const el = els.get(id);
+      if (!el) continue;
+      el.classList.remove("is-dragging", "is-flying");
+      setCardTransform(el, targetForCard(id));
+    }
+  }
+
+  function switchLayout(next) {
+    state.pending = null;
+    state.hoverDest = null;
+    if (state.drag) {
+      for (const item of state.drag.items) item.el.classList.remove("is-dragging");
+      state.drag = null;
+    }
+    applyLayout(next);
+    if (state.phase === "dealing") {
+      skipDeal();
+      return;
+    }
+    cancelAllCardAnimations();
+    syncCardPositions();
+    updateAll();
+  }
+
   function transformStr(pos) {
     const scale = pos.scale === undefined ? 1 : pos.scale;
     return `translate3d(${pos.x}px, ${pos.y}px, 0)${scale !== 1 ? ` scale(${scale})` : ""}`;
@@ -815,41 +1040,59 @@
     el._pos = { x: pos.x, y: pos.y, z: pos.z, scale: pos.scale === undefined ? 1 : pos.scale };
   }
 
+  function trayRowYFor(index) {
+    return L.trayRows[L.trayRowOf[index]].y;
+  }
+
+  function zoneScale(zone) {
+    return zone === "tray" ? 1 : L.topScale;
+  }
+
   function positionFor(zone, index, depth, locked = false) {
     switch (zone) {
       case "spare": {
         if (locked) {
-          const scale = LOCKED_SCALE;
+          const scale = L.topScale * LOCKED_SCALE;
           return {
-            x: SPARE_X[index] + (CARD_W * (1 - scale)) / 2,
-            y: TOP_Y + LOCKED_Y_START + depth * LOCKED_Y_STEP,
+            x: L.spareX[index] + (L.topCardW * (1 - LOCKED_SCALE)) / 2,
+            y: L.topY + LOCKED_Y_START + depth * LOCKED_Y_STEP,
             z: 100 + index * 24 + depth * 2,
             scale,
           };
         }
-        return { x: SPARE_X[index], y: TOP_Y, z: 100 + index * 24 + depth, scale: 1 };
+        return { x: L.spareX[index], y: L.topY, z: 100 + index * 24 + depth, scale: L.topScale };
       }
       case "flower":
-        return { x: FLOWER_X, y: TOP_Y, z: 420 + depth * 2, scale: 1 };
+        return { x: L.flowerX, y: L.topY, z: 420 + depth * 2, scale: L.topScale };
       case "out":
-        return { x: OUT_X[index], y: TOP_Y + depth * STACK_GAP, z: 300 + index * 24 + depth * 2, scale: 1 };
+        return {
+          x: L.outX[index],
+          y: L.topY + depth * L.topStackGap,
+          z: 300 + index * 24 + depth * 2,
+          scale: L.topScale,
+        };
       case "tray":
-        return { x: TRAY_X[index], y: TRAY_Y + depth * STACK_GAP, z: 1000 + index * 2 + depth, scale: 1 };
+        return {
+          x: L.trayX[index],
+          y: trayRowYFor(index) + depth * L.stackGap,
+          z: 1000 + index * 2 + depth,
+          scale: 1,
+        };
       default:
-        return { x: FLOWER_X, y: TOP_Y, z: 10, scale: 1 };
+        return { x: L.flowerX, y: L.topY, z: 10, scale: L.topScale };
     }
   }
 
   function targetForCard(cardId) {
     const loc = locate(cardId);
-    if (!loc) return { x: FLOWER_X, y: TOP_Y, z: 10, scale: 1 };
+    if (!loc) return { x: L.flowerX, y: L.topY, z: 10, scale: L.topScale };
     const locked = loc.zone === "spare" && state.spareLocked[loc.index];
     return positionFor(loc.zone, loc.index, loc.cardIndex, locked);
   }
 
   function tablePoint(event) {
     const rect = ui.table.getBoundingClientRect();
-    const scale = rect.width / TABLE_W || 1;
+    const scale = rect.width / L.tableW || 1;
     return {
       x: (event.clientX - rect.left) / scale,
       y: (event.clientY - rect.top) / scale,
@@ -875,26 +1118,41 @@
 
   // Hit-testing a point in table coordinates. Returns { zone, index } or null.
   function hitSlot(point) {
-    const pad = 8;
+    const pad = L.topHitPad;
     const inRect = (x, y, w, h) =>
       point.x >= x - pad && point.x <= x + w + pad && point.y >= y - pad && point.y <= y + h + pad;
 
     for (let i = 0; i < 3; i += 1) {
-      if (inRect(SPARE_X[i], TOP_Y, CARD_W, CARD_H)) return { zone: "spare", index: i };
+      if (inRect(L.spareX[i], L.topY, L.topCardW, L.topCardH)) return { zone: "spare", index: i };
     }
-    if (inRect(FLOWER_X, TOP_Y, CARD_W, CARD_H)) return { zone: "flower", index: 0 };
+    if (inRect(L.flowerX, L.topY, L.topCardW, L.topCardH)) return { zone: "flower", index: 0 };
     // Out piles can grow below the first card — test the whole stack height.
     for (let i = 0; i < 3; i += 1) {
-      const topY = TOP_Y;
-      const bottom = Math.max(TOP_Y + CARD_H, TOP_Y + Math.max(0, state.out[i].length - 1) * STACK_GAP + CARD_H);
-      if (point.x >= OUT_X[i] - pad && point.x <= OUT_X[i] + CARD_W + pad && point.y >= topY - pad && point.y <= bottom + pad) {
+      const bottom = Math.max(
+        L.topY + L.topCardH,
+        L.topY + Math.max(0, state.out[i].length - 1) * L.topStackGap + L.topCardH
+      );
+      if (
+        point.x >= L.outX[i] - pad &&
+        point.x <= L.outX[i] + L.topCardW + pad &&
+        point.y >= L.topY - pad &&
+        point.y <= bottom + pad
+      ) {
         return { zone: "out", index: i };
       }
     }
-    // Trays: forgiving full-height bands, columns are 152 px apart.
-    if (point.y >= TRAY_Y - 28) {
-      for (let i = 0; i < 8; i += 1) {
-        if (point.x >= TRAY_X[i] - 15 && point.x < TRAY_X[i] - 15 + 152) return { zone: "tray", index: i };
+    // Trays: forgiving full-width bands, one band per tableau row.
+    for (let r = 0; r < L.trayRows.length; r += 1) {
+      const row = L.trayRows[r];
+      const yStart = row.y - L.trayPadTop;
+      const next = L.trayRows[r + 1];
+      const yEnd = next ? next.y - L.trayPadTop : L.tableH + 20;
+      if (point.y < yStart || point.y >= yEnd) continue;
+      for (const idx of row.indexes) {
+        const x = L.trayX[idx];
+        if (point.x >= x - L.trayPadX && point.x < x + L.cardW + L.trayPadX) {
+          return { zone: "tray", index: idx };
+        }
       }
     }
     return null;
@@ -1196,21 +1454,25 @@
   // ---------------------------------------------------------------------------
   function buildSlots() {
     const defs = [];
-    for (let i = 0; i < 3; i += 1) defs.push({ zone: "spare", index: i, x: SPARE_X[i], y: TOP_Y, cls: "slot--spare" });
-    defs.push({ zone: "flower", index: 0, x: FLOWER_X, y: TOP_Y, cls: "slot--flower" });
-    for (let i = 0; i < 3; i += 1) defs.push({ zone: "out", index: i, x: OUT_X[i], y: TOP_Y, cls: "slot--out" });
-    for (let i = 0; i < 8; i += 1) defs.push({ zone: "tray", index: i, x: TRAY_X[i], y: TRAY_Y, cls: "slot--tray" });
+    for (let i = 0; i < 3; i += 1) defs.push({ zone: "spare", index: i, cls: "slot--spare" });
+    defs.push({ zone: "flower", index: 0, cls: "slot--flower" });
+    for (let i = 0; i < 3; i += 1) defs.push({ zone: "out", index: i, cls: "slot--out" });
+    for (let i = 0; i < 8; i += 1) defs.push({ zone: "tray", index: i, cls: "slot--tray" });
 
     for (const def of defs) {
       const el = document.createElement("div");
       el.className = `slot ${def.cls}`;
       el.dataset.zone = def.zone;
       el.dataset.index = String(def.index);
-      el.style.left = `${def.x}px`;
-      el.style.top = `${def.y}px`;
+      const pos = slotPosition(def.zone, def.index);
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y}px`;
+      el.style.width = `${pos.w}px`;
+      el.style.height = `${pos.h}px`;
       ui.slotsLayer.appendChild(el);
       slotEls.set(slotKey(def.zone, def.index), el);
     }
+    layoutSlots();
     ui.dragonBtns = {
       red: $("#dragon-red"),
       green: $("#dragon-green"),
@@ -1246,7 +1508,7 @@
       const el = slotted("tray", i);
       const len = state.trays[i].length;
       el.classList.toggle("has-cards", len > 0);
-      el.style.height = `${len > 0 ? CARD_H + (len - 1) * STACK_GAP : CARD_H}px`;
+      el.style.height = `${len > 0 ? L.cardH + (len - 1) * L.stackGap : L.cardH}px`;
     }
   }
 
@@ -1554,7 +1816,7 @@
     for (let i = 0; i < deck.length; i += 1) {
       const el = els.get(deck[i]);
       el.classList.add("locked");
-      setCardTransform(el, { x: FLOWER_X, y: TOP_Y, z: 2600 + i, scale: 1 });
+      setCardTransform(el, { x: L.flowerX, y: L.topY, z: 2600 + i, scale: L.topScale });
     }
 
     updateSlots();
@@ -1592,7 +1854,7 @@
       try {
         anim = el.animate(
           [
-            { transform: transformStr({ x: FLOWER_X, y: TOP_Y, scale: 1 }) },
+            { transform: transformStr({ x: L.flowerX, y: L.topY, scale: L.topScale }) },
             { transform: transformStr(target) },
           ],
           { duration: DEAL_DUR, delay: n * DEAL_STEP, easing: EASE_DEAL, fill: "both" }
@@ -1767,6 +2029,7 @@
 
     if (gen !== state.generation) return;
 
+    syncCardPositions();
     updateAll();
 
     if (isWin()) {
@@ -1815,22 +2078,24 @@
   }
 
   async function sweepCards(gen) {
-    const cx = TABLE_W / 2;
-    const cy = TABLE_H / 2;
+    const cx = L.tableW / 2;
+    const cy = L.tableH / 2;
     const items = [];
     let order = 0;
     for (const id of ALL_IDS) {
       const el = els.get(id);
       const pos = el._pos;
       if (!pos) continue;
-      const angle = Math.atan2(pos.y + CARD_H / 2 - cy, pos.x + CARD_W / 2 - cx);
+      const sw = L.cardW * (pos.scale || 1);
+      const sh = L.cardH * (pos.scale || 1);
+      const angle = Math.atan2(pos.y + sh / 2 - cy, pos.x + sw / 2 - cx);
       const spin = (Math.random() - 0.5) * 0.42;
       const dir = angle + spin;
-      const dist = 950 + Math.random() * 360;
+      const dist = (L.mode === "desktop" ? 950 : 620) + Math.random() * 360;
       const target = {
         x: pos.x + Math.cos(dir) * dist,
         y: pos.y + Math.sin(dir) * dist + 40,
-        scale: Math.max(0.72, (pos.scale || 1) * 0.94),
+        scale: (pos.scale || 1) * 0.94,
         z: 7000 + order,
       };
       items.push({ el, target, delay: order * 7 + Math.random() * 46, duration: 560 + Math.random() * 240 });
@@ -2040,10 +2305,11 @@
     state.pending = null;
 
     const point = tablePoint(event);
+    const dragScale = zoneScale(src.zone);
     const items = src.stack.map((id) => {
       const el = els.get(id);
-      const orig = { ...(el._pos || { x: 0, y: 0, z: 1, scale: 1 }) };
-      return { id, el, orig, dx: orig.x - point.x, dy: orig.y - point.y };
+      const orig = { ...(el._pos || { x: 0, y: 0, z: 1, scale: dragScale }) };
+      return { id, el, orig, dx: orig.x - point.x, dy: orig.y - point.y, scale: dragScale };
     });
 
     state.drag = {
@@ -2070,9 +2336,10 @@
     drag.items.forEach((item, i) => {
       const x = point.x + item.dx;
       const y = point.y + item.dy;
-      item.el.style.transform = transformStr({ x, y, scale: 1 });
+      const scale = item.scale === undefined ? 1 : item.scale;
+      item.el.style.transform = transformStr({ x, y, scale });
       item.el.style.zIndex = String(6000 + i);
-      item.el._pos = { x, y, z: 6000 + i, scale: 1 };
+      item.el._pos = { x, y, z: 6000 + i, scale };
     });
 
     const hit = hitSlot(point);
@@ -2163,7 +2430,7 @@
     const dx = event.clientX - pending.startX;
     const dy = event.clientY - pending.startY;
     const rect = ui.table.getBoundingClientRect();
-    const scale = rect.width / TABLE_W || 1;
+    const scale = rect.width / L.tableW || 1;
     if (Math.hypot(dx, dy) / scale > 6) {
       if (state.phase !== "idle") {
         state.pending = null;
@@ -2488,11 +2755,34 @@
     startNewGame(state.seed);
   }
 
+  function readSafeInsets() {
+    const probe = document.getElementById("safe-probe");
+    if (!probe) return { top: 0, right: 0, bottom: 0, left: 0 };
+    const cs = window.getComputedStyle(probe);
+    return {
+      top: parseFloat(cs.paddingTop) || 0,
+      right: parseFloat(cs.paddingRight) || 0,
+      bottom: parseFloat(cs.paddingBottom) || 0,
+      left: parseFloat(cs.paddingLeft) || 0,
+    };
+  }
+
   function fitStage() {
     const vw = window.innerWidth || 1920;
     const vh = window.innerHeight || 1080;
-    const scale = Math.min(vw / 1920, vh / 1080);
+    const mode = detectLayoutMode(vw, vh);
+    if (!L) {
+      applyLayout(makeLayout(mode));
+    } else if (L.mode !== mode) {
+      switchLayout(makeLayout(mode));
+    }
+    const insets = readSafeInsets();
+    const availW = Math.max(1, vw - insets.left - insets.right);
+    const availH = Math.max(1, vh - insets.top - insets.bottom);
+    const scale = Math.min(availW / L.stageW, availH / L.stageH);
     ui.stage.style.setProperty("--stage-scale", scale.toFixed(5));
+    ui.stage.style.setProperty("--stage-shift-x", `${((insets.left - insets.right) / 2).toFixed(2)}px`);
+    ui.stage.style.setProperty("--stage-shift-y", `${((insets.top - insets.bottom) / 2).toFixed(2)}px`);
   }
 
   // ---------------------------------------------------------------------------
@@ -2686,6 +2976,8 @@
   // ---------------------------------------------------------------------------
   function boot() {
     try {
+      const initialMode = detectLayoutMode(window.innerWidth || 1920, window.innerHeight || 1080);
+      applyLayout(makeLayout(initialMode));
       buildSlots();
       buildCards();
       fitStage();
