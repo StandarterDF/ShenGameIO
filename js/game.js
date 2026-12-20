@@ -372,6 +372,7 @@
     sceneControls: $(".scene-controls"),
     winCount: $("#win-count"),
     btnNew: $("#btn-new-game"),
+    btnHint: $("#btn-hint"),
     btnInstructions: $("#btn-instructions"),
     btnMusic: $("#btn-music"),
     musicLabel: $("#music-label"),
@@ -427,6 +428,8 @@
     manualOpen: false,
     manualPage: 0,
     musicOn: true,
+    hint: null,
+    hintTimer: null,
   };
 
   // ---------------------------------------------------------------------------
@@ -442,6 +445,7 @@
       this.feedback = null;
       this.noiseBuf = null;
       this.musicOn = true;
+      this.suspended = false;
       this.timer = null;
       this.nextStepTime = 0;
       this.step = 0;
@@ -464,7 +468,7 @@
 
     unlock() {
       if (this.ctx) {
-        if (this.ctx.state === "suspended") {
+        if (!this.suspended && this.ctx.state !== "running") {
           this.ctx.resume().catch(() => {});
         }
         return;
@@ -521,18 +525,49 @@
       const data = this.noiseBuf.getChannelData(0);
       for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
 
-      if (this.musicOn) this.startMusic();
+      if (this.musicOn && !this.suspended) this.startMusic();
+    }
+
+    setSuspended(paused) {
+      paused = !!paused;
+      if (this.suspended === paused) return;
+      this.suspended = paused;
+      if (!this.ctx) return;
+      const c = this.ctx;
+      if (paused) {
+        if (this.timer) {
+          window.clearInterval(this.timer);
+          this.timer = null;
+        }
+        if (this.musicBus) {
+          const now = c.currentTime;
+          const g = this.musicBus.gain;
+          g.cancelScheduledValues(now);
+          g.setValueAtTime(0.0001, now);
+        }
+        if (c.state === "running") c.suspend().catch(() => {});
+      } else {
+        const resume = c.state !== "running" ? c.resume() : Promise.resolve();
+        Promise.resolve(resume)
+          .then(() => {
+            if (!this.suspended && this.musicOn) this.startMusic();
+          })
+          .catch(() => {});
+      }
     }
 
     setMusic(on) {
       this.musicOn = !!on;
       if (!this.ctx) return;
-      if (this.musicOn) this.startMusic();
-      else this.stopMusic();
+      if (this.musicOn) {
+        if (!this.suspended) this.startMusic();
+      } else {
+        this.stopMusic();
+      }
     }
 
     startMusic() {
-      if (!this.ctx || !this.musicOn) return;
+      if (!this.ctx || !this.musicOn || this.suspended) return;
       const c = this.ctx;
       const now = c.currentTime;
       const g = this.musicBus.gain;
@@ -559,7 +594,7 @@
     }
 
     scheduler() {
-      if (!this.ctx || !this.musicOn) return;
+      if (!this.ctx || !this.musicOn || this.suspended) return;
       const c = this.ctx;
       while (this.nextStepTime < c.currentTime + 0.34) {
         this.scheduleStep(this.step, Math.max(this.nextStepTime, c.currentTime + 0.03));
@@ -626,7 +661,7 @@
 
     // -- primitives -----------------------------------------------------------
     pluck(freq, when, dur, gain, bus, opts = {}) {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const c = this.ctx;
       const out = c.createGain();
       out.gain.setValueAtTime(0.0001, when);
@@ -667,7 +702,7 @@
     }
 
     noise(when, opts = {}) {
-      if (!this.ctx || !this.noiseBuf) return;
+      if (!this.ctx || this.suspended || !this.noiseBuf) return;
       const c = this.ctx;
       const dur = opts.dur || 0.08;
       const src = c.createBufferSource();
@@ -692,7 +727,7 @@
     }
 
     blip(freq, when, dur, gain, freqTo, type = "sine", bus) {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const c = this.ctx;
       const osc = c.createOscillator();
       osc.type = type;
@@ -710,7 +745,7 @@
 
     // -- public SFX -----------------------------------------------------------
     deal() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.005;
       const rate = 0.88 + Math.random() * 0.24;
       this.noise(t, { dur: 0.075, gain: 0.04, freq: 1500 * rate, freqTo: 760 * rate, q: 0.9 });
@@ -718,7 +753,7 @@
     }
 
     pickup() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.003;
       const rate = 0.92 + Math.random() * 0.16;
       this.noise(t, { dur: 0.055, gain: 0.045, freq: 2700 * rate, freqTo: 1900 * rate, q: 0.7 });
@@ -726,7 +761,7 @@
     }
 
     place(strength = 1) {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.003;
       const rate = 0.93 + Math.random() * 0.14;
       this.noise(t, { dur: 0.05, gain: 0.07 * strength, freq: 1050 * rate, freqTo: 700 * rate, q: 0.8 });
@@ -735,7 +770,7 @@
     }
 
     invalid() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.003;
       this.blip(148, t, 0.085, 0.055, 110, "sine");
       this.blip(128, t + 0.085, 0.1, 0.045, 92, "sine");
@@ -743,13 +778,13 @@
     }
 
     tap() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.002;
       this.noise(t, { dur: 0.03, gain: 0.025, freq: 1900, freqTo: 1300, q: 0.8 });
     }
 
     buttonPress() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.003;
       this.noise(t, { dur: 0.06, gain: 0.13, freq: 760, freqTo: 480, q: 1.2 });
       this.blip(175, t, 0.13, 0.16, 112, "sine");
@@ -757,7 +792,7 @@
     }
 
     flip() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.002;
       const rate = 0.9 + Math.random() * 0.2;
       this.noise(t, { dur: 0.11, gain: 0.055, freq: 2300 * rate, freqTo: 1100 * rate, q: 0.7 });
@@ -765,7 +800,7 @@
     }
 
     dragon() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.006;
       const notes = [196.0, 293.66, 392.0, 587.33];
       notes.forEach((f, i) => this.pluck(f, t + i * 0.07, 1.7 - i * 0.14, 0.085, this.sfxBus, { bright: 0.22, sineOnly: i === 0 }));
@@ -773,7 +808,7 @@
     }
 
     win() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.06;
       const run = [293.66, 369.99, 440.0, 587.33, 739.99, 880.0, 1174.66];
       run.forEach((f, i) => {
@@ -788,7 +823,7 @@
     }
 
     dead() {
-      if (!this.ctx) return;
+      if (!this.ctx || this.suspended) return;
       const t = this.ctx.currentTime + 0.01;
       this.pluck(293.66, t, 1.6, 0.075, this.sfxBus, { bright: 0.15, sineOnly: true });
       this.pluck(246.94, t + 0.2, 1.7, 0.07, this.sfxBus, { bright: 0.15, sineOnly: true });
@@ -1573,6 +1608,120 @@
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Hint
+  // ---------------------------------------------------------------------------
+  function clearHintVisuals() {
+    for (const el of els.values()) el.classList.remove("is-hint-source");
+    for (const el of slotEls.values()) el.classList.remove("is-hint-target");
+    for (const color of DRAGON_ORDER) {
+      const btn = ui.dragonBtns[color];
+      if (btn) btn.classList.remove("is-hint");
+    }
+  }
+
+  function updateHintVisuals() {
+    clearHintVisuals();
+    if (!state.hint || state.phase !== "idle") return;
+    if (state.hint.type === "dragon") {
+      const btn = ui.dragonBtns[state.hint.color];
+      if (btn) btn.classList.add("is-hint");
+      const slot = slotEls.get(slotKey("spare", state.hint.target));
+      if (slot) slot.classList.add("is-hint-target");
+      return;
+    }
+    for (const id of state.hint.cardIds) {
+      const el = els.get(id);
+      if (el) el.classList.add("is-hint-source");
+    }
+    const slot = slotEls.get(slotKey(state.hint.dest.zone, state.hint.dest.index));
+    if (slot) slot.classList.add("is-hint-target");
+  }
+
+  function clearHint() {
+    if (state.hintTimer) {
+      window.clearTimeout(state.hintTimer);
+      state.hintTimer = null;
+    }
+    if (!state.hint) return;
+    state.hint = null;
+    clearHintVisuals();
+  }
+
+  // Picks the most useful legal move: collect ready dragons first, then home
+  // moves, freeing a spare cell, building on a tableau column, etc.
+  function findHintMove() {
+    const moves = listLegalMoves();
+    if (!moves.length) return null;
+    let best = null;
+    let bestScore = -Infinity;
+    for (const move of moves) {
+      let score = 0;
+      if (move.type === "dragon") {
+        score = 1000;
+      } else {
+        const from = move.from;
+        const dest = move.to;
+        const cards = zoneCards(from.zone, from.index);
+        const stackLen = from.zone === "tray" ? cards.length - from.cardIndex : 1;
+        const destCards = zoneCards(dest.zone, dest.index);
+        if (dest.zone === "out" || dest.zone === "flower") {
+          score = 900 + stackLen;
+        } else if (dest.zone === "tray") {
+          if (destCards.length > 0) {
+            score = (from.zone === "spare" ? 820 : 700) + stackLen * 10;
+            if (from.zone === "tray" && from.cardIndex > 0) score += 30;
+          } else if (from.zone === "spare") {
+            score = 640;
+          } else if (from.cardIndex > 0) {
+            score = 520 + stackLen * 5;
+          } else {
+            score = 200;
+          }
+        } else if (dest.zone === "spare") {
+          score = 300;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = move;
+      }
+    }
+    return best;
+  }
+
+  function requestHint() {
+    if (state.phase !== "idle" || state.manualOpen || state.overlayKind) return;
+    clearSelection();
+    clearHint();
+    const move = findHintMove();
+    if (!move) {
+      sound.invalid();
+      return;
+    }
+    if (move.type === "dragon") {
+      const info = dragonStatus(move.color);
+      if (info.status !== "ready") {
+        sound.tap();
+        return;
+      }
+      state.hint = { type: "dragon", color: move.color, target: info.target };
+    } else {
+      const cards = zoneCards(move.from.zone, move.from.index);
+      const cardIds =
+        move.from.zone === "tray"
+          ? cards.slice(move.from.cardIndex)
+          : [cards[move.from.cardIndex || 0]];
+      state.hint = { type: "move", cardIds, dest: { zone: move.to.zone, index: move.to.index } };
+    }
+    updateHintVisuals();
+    sound.tap();
+    state.hintTimer = window.setTimeout(() => {
+      state.hintTimer = null;
+      clearHint();
+    }, 5000);
+  }
+
   function updateWinCountDisplay(bump = false) {
     ui.winCount.textContent = String(state.winCount);
     if (bump) {
@@ -1589,6 +1738,7 @@
     updateSelectable();
     updateSelectionVisuals();
     refreshHighlights();
+    updateHintVisuals();
   }
 
   function clearSelection() {
@@ -1726,6 +1876,7 @@
         "is-selectable",
         "is-static",
         "is-selected",
+        "is-hint-source",
         "is-dragging",
         "is-flying",
         "is-incoming",
@@ -1787,6 +1938,7 @@
 
   async function startNewGame(seedInput) {
     const gen = ++state.generation;
+    clearHint();
     clearTimers();
     cancelAllCardAnimations();
     hideBoardOverlay();
@@ -1902,6 +2054,7 @@
   // ---------------------------------------------------------------------------
   async function performMove(src, dest) {
     if (state.phase !== "idle" || !src) return;
+    clearHint();
     const gen = state.generation;
     const stack = src.stack.slice();
     const srcLoc = { zone: src.zone, index: src.index, cardIndex: src.cardIndex };
@@ -2123,6 +2276,7 @@
   // ---------------------------------------------------------------------------
   async function collectDragon(color) {
     if (state.phase !== "idle") return;
+    clearHint();
     const gen = state.generation;
     const info = dragonStatus(color);
     if (info.status !== "ready") {
@@ -2224,6 +2378,7 @@
   // ---------------------------------------------------------------------------
   function handleCardClick(cardId) {
     if (state.phase !== "idle") return;
+    clearHint();
     const loc = locate(cardId);
 
     if (state.selection) {
@@ -2277,6 +2432,7 @@
 
   function handleEmptyClick(event) {
     if (state.phase !== "idle") return;
+    clearHint();
     const point = tablePoint(event);
     const hit = hitSlot(point);
     if (state.selection) {
@@ -2302,6 +2458,7 @@
       return;
     }
     clearSelection();
+    clearHint();
     state.pending = null;
 
     const point = tablePoint(event);
@@ -2685,6 +2842,7 @@
     if (state.manualOpen) return;
     state.manualOpen = true;
     state.pending = null;
+    clearHint();
     renderManual();
     ui.manual.classList.remove("is-hidden");
     ui.manual.setAttribute("aria-hidden", "false");
@@ -2844,6 +3002,11 @@
       openManual();
       return;
     }
+    if (key === "h") {
+      event.preventDefault();
+      requestHint();
+      return;
+    }
     if (key === "m") {
       event.preventDefault();
       toggleMusic();
@@ -2866,6 +3029,37 @@
     window.addEventListener("resize", fitStage);
     window.addEventListener("orientationchange", fitStage);
     if (window.visualViewport) window.visualViewport.addEventListener("resize", fitStage);
+
+    // Pause all audio when the tab/app is hidden, the screen goes off, or the
+    // window loses focus, and resume only when the user returns.
+    let windowFocused = true;
+    const resumeAudio = () => {
+      if (!document.hidden && windowFocused) sound.setSuspended(false);
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        sound.setSuspended(true);
+      } else {
+        windowFocused = true;
+        resumeAudio();
+      }
+    });
+    window.addEventListener("blur", () => {
+      windowFocused = false;
+      sound.setSuspended(true);
+    });
+    window.addEventListener("focus", () => {
+      windowFocused = true;
+      resumeAudio();
+    });
+    window.addEventListener("pagehide", () => {
+      sound.setSuspended(true);
+    });
+    window.addEventListener("pageshow", () => {
+      windowFocused = true;
+      resumeAudio();
+    });
+    if (document.hidden) sound.setSuspended(true);
 
     // First user gesture unlocks Web Audio (browser autoplay policy).
     window.addEventListener(
@@ -2904,6 +3098,10 @@
     // Bottom bar.
     ui.btnNew.addEventListener("click", () => {
       requestNewGame();
+    });
+    ui.btnHint.addEventListener("click", () => {
+      sound.unlock();
+      requestHint();
     });
     ui.btnInstructions.addEventListener("click", () => {
       sound.unlock();

@@ -723,6 +723,65 @@ button:focus-visible {
   pointer-events: none;
 }
 
+.card.is-hint-source {
+  z-index: 4450 !important;
+}
+
+.card.is-hint-source .card-face--front {
+  filter:
+    drop-shadow(0 0 2px rgba(255, 246, 205, 1))
+    drop-shadow(0 0 10px rgba(255, 208, 102, 0.9))
+    drop-shadow(0 5px 7px rgba(0, 0, 0, 0.4))
+    brightness(1.04);
+}
+
+.card.is-hint-source::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 9px;
+  border: 2px dashed rgba(255, 229, 156, 0.98);
+  box-shadow:
+    0 0 0 1px rgba(48, 27, 6, 0.5),
+    0 0 20px rgba(255, 214, 112, 0.75);
+  pointer-events: none;
+  animation: hintCardPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes hintCardPulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+
+.slot.is-hint-target {
+  border-color: rgba(155, 238, 184, 0.95);
+  background-color: rgba(128, 236, 168, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(214, 255, 228, 0.4),
+    0 0 26px rgba(112, 240, 165, 0.42),
+    inset 0 0 22px rgba(150, 245, 185, 0.16);
+  animation: hintSlotPulse 1.15s ease-in-out infinite;
+}
+
+.slot--flower.is-hint-target::after {
+  opacity: 0.9;
+  filter: drop-shadow(0 0 8px rgba(160, 245, 190, 0.55));
+}
+
+@keyframes hintSlotPulse {
+  0%, 100% { filter: brightness(0.94); }
+  50% { filter: brightness(1.1); }
+}
+
+.dragon-btn.is-hint img {
+  animation: none;
+  filter:
+    drop-shadow(0 0 6px rgba(255, 228, 152, 0.95))
+    drop-shadow(0 5px 7px rgba(0, 12, 8, 0.45))
+    brightness(1.08);
+  transform: scale(1.055);
+}
+
 .card.is-dragging {
   cursor: grabbing;
 }
@@ -892,6 +951,7 @@ button:focus-visible {
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.6);
 }
 
+#btn-hint { left: 548px; }
 #btn-instructions { left: 794px; }
 #btn-new-game { left: 1040px; }
 
@@ -2046,6 +2106,41 @@ button:focus-visible {
   display: none;
 }
 
+#stage.is-mobile #btn-hint {
+  flex: 0 0 112px;
+  max-width: none;
+}
+
+#stage.is-mobile.is-portrait #btn-hint {
+  flex-basis: 88px;
+}
+
+#stage.is-mobile.is-portrait .win-counter {
+  flex: 0 0 166px;
+  width: 166px;
+}
+
+#stage.is-mobile.is-portrait .win-counter__label {
+  font-size: 16px;
+  letter-spacing: 0.3px;
+}
+
+#stage.is-mobile.is-portrait .win-counter__field {
+  width: 62px;
+  height: 38px;
+  font-size: 24px;
+}
+
+#stage.is-mobile.is-portrait .chip-btn {
+  flex: 1 1 0;
+  max-width: none;
+}
+
+#stage.is-mobile.is-portrait .chip-btn__label {
+  font-size: 21px;
+  letter-spacing: 0.3px;
+}
+
 /* End-of-deal panel scaled for phone readability and taps. */
 #stage.is-mobile .board-overlay__panel {
   width: min(640px, 90%);
@@ -2325,6 +2420,8 @@ button:focus-visible {
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   .dragon-btn.is-ready img,
+  .card.is-hint-source::after,
+  .slot.is-hint-target,
   .board-overlay__panel,
   .page.is-active,
   .art-stage {
