@@ -955,6 +955,32 @@ button:focus-visible {
 #btn-instructions { left: 794px; }
 #btn-new-game { left: 1040px; }
 
+#btn-hint.is-thinking {
+  filter: brightness(1.08);
+}
+
+#btn-hint.is-thinking .chip-btn__label {
+  animation: hintThinking 0.8s ease-in-out infinite;
+}
+
+@keyframes hintThinking {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+#btn-hint.is-empty {
+  filter: brightness(0.86) saturate(0.7);
+  animation: hintEmptyShake 0.55s ease-in-out;
+}
+
+@keyframes hintEmptyShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}
+
 /* --------------------------------------------------------------------------
    End-of-deal overlay on the felt
    -------------------------------------------------------------------------- */
@@ -2420,6 +2446,8 @@ button:focus-visible {
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   .dragon-btn.is-ready img,
+  #btn-hint.is-thinking .chip-btn__label,
+  #btn-hint.is-empty,
   .card.is-hint-source::after,
   .slot.is-hint-target,
   .board-overlay__panel,

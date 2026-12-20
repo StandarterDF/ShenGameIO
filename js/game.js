@@ -430,6 +430,9 @@
     musicOn: true,
     hint: null,
     hintTimer: null,
+    hintBusy: false,
+    hintRequestId: 0,
+    reachedKeys: new Set(),
   };
 
   // ---------------------------------------------------------------------------
@@ -1609,8 +1612,540 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Hint
+  // Hint: light look-ahead solver
   // ---------------------------------------------------------------------------
+  // A hint should be a useful move, not merely a legal one. We run a small
+  // heuristic DFS (same rules/auto-moves as the game) with a wall-clock budget
+  // sliced across short tasks. If it finds a forced win, we suggest the first
+  // move of that winning line; if the budget runs out, we fall back to the
+  // best-scored move from the heuristic ordering. Found lines are cached by
+  // exact position, so following hints is instant.
+  const HINT_SEARCH_BUDGET_MS = 1400;
+  const hintSolutionCache = new Map();
+
+  function solClone(s) {
+    return {
+      trays: s.trays.map((t) => t.slice()),
+      spares: s.spares.map((t) => t.slice()),
+      locks: s.locks.slice(),
+      out: s.out.map((t) => t.slice()),
+      flower: s.flower.slice(),
+    };
+  }
+
+  function currentSolverState() {
+    return {
+      trays: state.trays.map((t) => t.slice()),
+      spares: state.spares.map((t) => t.slice()),
+      locks: state.spareLocked.slice(),
+      out: state.out.map((t) => t.slice()),
+      flower: state.flower.slice(),
+    };
+  }
+
+  function solLocate(s, id) {
+    for (let i = 0; i < s.trays.length; i += 1) {
+      const k = s.trays[i].indexOf(id);
+      if (k !== -1) return { zone: "tray", index: i, cardIndex: k };
+    }
+    for (let i = 0; i < s.spares.length; i += 1) {
+      const k = s.spares[i].indexOf(id);
+      if (k !== -1) return { zone: "spare", index: i, cardIndex: k };
+    }
+    for (let i = 0; i < s.out.length; i += 1) {
+      const k = s.out[i].indexOf(id);
+      if (k !== -1) return { zone: "out", index: i, cardIndex: k };
+    }
+    if (s.flower.includes(id)) return { zone: "flower", index: 0, cardIndex: 0 };
+    return null;
+  }
+
+  function solFormsRun(stack) {
+    if (!stack.length) return false;
+    for (let i = 1; i < stack.length; i += 1) {
+      const a = CARD_BY_ID.get(stack[i - 1]);
+      const b = CARD_BY_ID.get(stack[i]);
+      if (!a || !b || !isNumbered(a) || !isNumbered(b)) return false;
+      if (b.value !== a.value - 1 || a.suit === b.suit) return false;
+    }
+    return true;
+  }
+
+  function solAccessible(s) {
+    const res = [];
+    for (const t of s.trays) if (t.length) res.push(t[t.length - 1]);
+    for (let i = 0; i < 3; i += 1) {
+      if (!s.locks[i] && s.spares[i].length) res.push(s.spares[i][s.spares[i].length - 1]);
+    }
+    return res;
+  }
+
+  function solAutoEligible(s, card) {
+    if (!isNumbered(card)) return false;
+    if (card.value === 1) return true;
+    if (card.value === 2) {
+      const loc = solLocate(s, `num-${card.suit}-1`);
+      return !!loc && loc.zone === "out";
+    }
+    for (const suit of SUITS) {
+      const loc = solLocate(s, `num-${suit}-${card.value - 1}`);
+      if (!loc || loc.zone !== "out") return false;
+    }
+    return true;
+  }
+
+  function solOutDest(s, card) {
+    if (!isNumbered(card)) return -1;
+    if (card.value === 1) {
+      for (let i = 0; i < 3; i += 1) if (s.out[i].length === 0) return i;
+      return -1;
+    }
+    const prev = `num-${card.suit}-${card.value - 1}`;
+    for (let i = 0; i < 3; i += 1) {
+      const pile = s.out[i];
+      if (pile.length && pile[pile.length - 1] === prev) return i;
+    }
+    return -1;
+  }
+
+  function solNormalize(raw) {
+    const s = solClone(raw);
+    for (let guard = 0; guard < 200; guard += 1) {
+      const acc = solAccessible(s);
+      let moved = false;
+      for (const id of acc) {
+        const card = CARD_BY_ID.get(id);
+        if (card && card.kind === "flower" && s.flower.length === 0) {
+          const loc = solLocate(s, id);
+          if (!loc) continue;
+          if (loc.zone === "tray") s.trays[loc.index].pop();
+          else if (loc.zone === "spare") s.spares[loc.index].pop();
+          s.flower.push(id);
+          moved = true;
+          break;
+        }
+      }
+      if (moved) continue;
+      for (const id of acc) {
+        const card = CARD_BY_ID.get(id);
+        if (card && isNumbered(card) && solAutoEligible(s, card)) {
+          const d = solOutDest(s, card);
+          if (d !== -1) {
+            const loc = solLocate(s, id);
+            if (!loc) continue;
+            if (loc.zone === "tray") s.trays[loc.index].pop();
+            else if (loc.zone === "spare") s.spares[loc.index].pop();
+            else continue;
+            s.out[d].push(id);
+            moved = true;
+            break;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+    return s;
+  }
+
+  function solIsWin(s) {
+    return (
+      s.locks.every(Boolean) &&
+      s.flower.length === 1 &&
+      s.trays.every((t) => t.length === 0) &&
+      s.out.every((p) => p.length === 9)
+    );
+  }
+
+  function solDragonReady(s, color) {
+    let lockedIdx = -1;
+    for (let i = 0; i < 3; i += 1) {
+      if (s.locks[i] && s.spares[i].length) {
+        const c = CARD_BY_ID.get(s.spares[i][0]);
+        if (c && c.kind === "dragon" && c.dragon === color) lockedIdx = i;
+      }
+    }
+    if (lockedIdx !== -1) return { status: "complete", target: lockedIdx };
+    const acc = solAccessible(s).filter((id) => {
+      const c = CARD_BY_ID.get(id);
+      return c && c.kind === "dragon" && c.dragon === color;
+    });
+    if (acc.length !== 4) return { status: "up" };
+    let existing = -1;
+    let empty = -1;
+    for (let i = 0; i < 3; i += 1) {
+      if (s.locks[i]) continue;
+      const pile = s.spares[i];
+      if (pile.length === 0 && empty === -1) empty = i;
+      if (pile.length === 1) {
+        const c = CARD_BY_ID.get(pile[0]);
+        if (c && c.kind === "dragon" && c.dragon === color) existing = i;
+      }
+    }
+    const target = existing !== -1 ? existing : empty;
+    if (target === -1) return { status: "up" };
+    return { status: "ready", target, cards: acc };
+  }
+
+  function solApplyDragon(s, color, target) {
+    const ns = solClone(s);
+    const info = solDragonReady(s, color);
+    if (info.status !== "ready") return ns;
+    const ordered = [];
+    if (ns.spares[target].length === 1) ordered.push(ns.spares[target][0]);
+    for (const id of info.cards) {
+      if (ordered.includes(id)) continue;
+      const loc = solLocate(ns, id);
+      if (!loc) continue;
+      if (loc.zone === "tray") ns.trays[loc.index].pop();
+      else if (loc.zone === "spare") ns.spares[loc.index].pop();
+      else continue;
+      ordered.push(id);
+    }
+    ns.spares[target] = ordered;
+    ns.locks[target] = true;
+    return ns;
+  }
+
+  function solApplyPlain(s, from, to) {
+    const ns = solClone(s);
+    let stack;
+    if (from.zone === "tray") {
+      stack = ns.trays[from.index].splice(from.cardIndex);
+    } else {
+      stack = ns.spares[from.index].splice(from.cardIndex, 1);
+    }
+    if (to.zone === "tray") ns.trays[to.index].push(...stack);
+    else if (to.zone === "spare") ns.spares[to.index].push(...stack);
+    else if (to.zone === "out") ns.out[to.index].push(...stack);
+    else if (to.zone === "flower") ns.flower.push(...stack);
+    return ns;
+  }
+
+  function solCanGoOut(s, id) {
+    const c = CARD_BY_ID.get(id);
+    if (!isNumbered(c)) return -1;
+    for (let i = 0; i < 3; i += 1) {
+      const pile = s.out[i];
+      if (pile.length === 0) {
+        if (c.value === 1) return i;
+      } else {
+        const top = CARD_BY_ID.get(pile[pile.length - 1]);
+        if (top && top.kind === "num" && top.suit === c.suit && c.value === top.value + 1) return i;
+      }
+    }
+    return -1;
+  }
+
+  function solCanPlaceOnTray(baseId, topId) {
+    const b = CARD_BY_ID.get(baseId);
+    const t = CARD_BY_ID.get(topId);
+    return isNumbered(b) && isNumbered(t) && b.value + 1 === t.value && b.suit !== t.suit;
+  }
+
+  function solGenMoves(s) {
+    const moves = [];
+    for (const color of DRAGON_ORDER) {
+      const info = solDragonReady(s, color);
+      if (info.status === "ready") moves.push({ type: "dragon", color, target: info.target, score: 10000 });
+    }
+
+    const firstEmptyTray = s.trays.findIndex((t) => t.length === 0);
+    const firstEmptySpare = s.spares.findIndex((t, i) => !s.locks[i] && t.length === 0);
+
+    const scoreExposure = (s2, idx) => {
+      if (idx < 0 || !s2.trays[idx] || s2.trays[idx].length === 0) return 0;
+      const c = CARD_BY_ID.get(s2.trays[idx][s2.trays[idx].length - 1]);
+      if (!c) return 0;
+      if (!isNumbered(c)) return c.kind === "dragon" ? 25 : 0;
+      if (c.value === 1) return 180;
+      if (c.value === 2) {
+        const one = solLocate(s2, `num-${c.suit}-1`);
+        return one && one.zone === "out" ? 120 : 20;
+      }
+      let allLowerOut = true;
+      for (const suit of SUITS) {
+        const lo = solLocate(s2, `num-${suit}-${c.value - 1}`);
+        if (!lo || lo.zone !== "out") allLowerOut = false;
+      }
+      if (allLowerOut) return 200;
+      const ownPrev = solLocate(s2, `num-${c.suit}-${c.value - 1}`);
+      return ownPrev && ownPrev.zone === "out" ? 80 : 10;
+    };
+
+    for (let i = 0; i < 8; i += 1) {
+      const pile = s.trays[i];
+      for (let start = 0; start < pile.length; start += 1) {
+        const stack = pile.slice(start);
+        if (!solFormsRun(stack)) continue;
+        const baseId = stack[0];
+        const base = CARD_BY_ID.get(baseId);
+
+        let firstEmptyDest = -1;
+        for (let j = 0; j < 8; j += 1) {
+          if (j !== i && s.trays[j].length === 0) {
+            firstEmptyDest = j;
+            break;
+          }
+        }
+        for (let j = 0; j < 8; j += 1) {
+          if (j === i) continue;
+          const dest = s.trays[j];
+          if (dest.length === 0) {
+            if (start === 0) continue;
+            if (j !== firstEmptyDest) continue;
+            let score = 35 + stack.length * 3;
+            if (start === pile.length - 1) score += 5;
+            moves.push({
+              type: "move",
+              from: { zone: "tray", index: i, cardIndex: start },
+              to: { zone: "tray", index: j },
+              score: score + 50,
+            });
+          } else {
+            if (!solCanPlaceOnTray(baseId, dest[dest.length - 1])) continue;
+            let score = 55 + stack.length * 6;
+            if (start === 0) score += 120;
+            const tmp = solClone(s);
+            const moved = tmp.trays[i].splice(start);
+            tmp.trays[j].push(...moved);
+            score += scoreExposure(tmp, i);
+            if (moved.length === 1 && base && base.kind === "dragon") score -= 15;
+            moves.push({
+              type: "move",
+              from: { zone: "tray", index: i, cardIndex: start },
+              to: { zone: "tray", index: j },
+              score,
+            });
+          }
+        }
+
+        if (stack.length === 1) {
+          if (firstEmptySpare !== -1) {
+            const tmp = solClone(s);
+            tmp.trays[i].splice(start, 1);
+            let score = 15 + scoreExposure(tmp, i) * 0.5;
+            if (start === 0) score += 60;
+            if (base && base.kind === "dragon") score += 15;
+            moves.push({
+              type: "move",
+              from: { zone: "tray", index: i, cardIndex: start },
+              to: { zone: "spare", index: firstEmptySpare },
+              score,
+            });
+          }
+          const od = solCanGoOut(s, baseId);
+          if (od !== -1) {
+            let score = 260;
+            if (start === 0) score += 120;
+            moves.push({
+              type: "move",
+              from: { zone: "tray", index: i, cardIndex: start },
+              to: { zone: "out", index: od },
+              score,
+            });
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < 3; i += 1) {
+      if (s.locks[i] || s.spares[i].length !== 1) continue;
+      const id = s.spares[i][0];
+      const base = CARD_BY_ID.get(id);
+      for (let j = 0; j < 8; j += 1) {
+        const dest = s.trays[j];
+        if (dest.length === 0) {
+          if (j !== firstEmptyTray) continue;
+          moves.push({
+            type: "move",
+            from: { zone: "spare", index: i, cardIndex: 0 },
+            to: { zone: "tray", index: j },
+            score: 30,
+          });
+        } else if (solCanPlaceOnTray(id, dest[dest.length - 1])) {
+          let score = 50;
+          if (base && base.kind === "num" && base.value === 1) score += 100;
+          moves.push({
+            type: "move",
+            from: { zone: "spare", index: i, cardIndex: 0 },
+            to: { zone: "tray", index: j },
+            score,
+          });
+        }
+      }
+      const od = solCanGoOut(s, id);
+      if (od !== -1) {
+        moves.push({
+          type: "move",
+          from: { zone: "spare", index: i, cardIndex: 0 },
+          to: { zone: "out", index: od },
+          score: 280,
+        });
+      }
+    }
+    return moves;
+  }
+
+  function solCanonical(s) {
+    const trays = s.trays.map((t) => t.join(",")).sort();
+    const spares = s.spares.map((t, i) => (s.locks[i] ? "L:" : "U:") + t.join(",")).sort();
+    const out = s.out.map((t) => t.join(",")).sort();
+    return `${trays.join("|")}#${spares.join("|")}#${out.join("|")}#${s.flower.length ? "F" : "-"}`;
+  }
+
+  // Keeps column/cell indices intact, so cached moves are valid without remapping.
+  function solExactKey(s) {
+    return (
+      s.trays.map((t) => t.join(",")).join("|") +
+      "#" +
+      s.spares.map((t, i) => (s.locks[i] ? "L:" : "U:") + t.join(",")).join("|") +
+      "#" +
+      s.out.map((t) => t.join(",")).join("|") +
+      "#" +
+      (s.flower.length ? "F" : "-")
+    );
+  }
+
+  function solCacheMove(key, move) {
+    if (hintSolutionCache.size >= 900) hintSolutionCache.clear();
+    hintSolutionCache.set(key, move);
+  }
+
+  function currentPositionKey() {
+    const trays = state.trays.map((t) => t.join(",")).sort();
+    const spares = state.spares.map((t, i) => (state.spareLocked[i] ? "L:" : "U:") + t.join(",")).sort();
+    const out = state.out.map((t) => t.join(",")).sort();
+    return `${trays.join("|")}#${spares.join("|")}#${out.join("|")}#${state.flower.length ? "F" : "-"}`;
+  }
+
+  function solNextKey(s, mv) {
+    const move = mv.type === "dragon" ? solApplyDragon(s, mv.color, mv.target) : solApplyPlain(s, mv.from, mv.to);
+    return solCanonical(solNormalize(move));
+  }
+
+  function solSearchHint(initial, requestId, gen) {
+    return new Promise((resolve) => {
+      const isCancelled = () =>
+        requestId !== state.hintRequestId ||
+        gen !== state.generation ||
+        state.phase !== "idle" ||
+        state.manualOpen ||
+        !!state.overlayKind;
+
+      const root = solNormalize(initial);
+      if (solIsWin(root)) {
+        resolve(null);
+        return;
+      }
+      const reached = state.reachedKeys;
+      const rootExact = solExactKey(root);
+      if (hintSolutionCache.has(rootExact)) {
+        const cached = hintSolutionCache.get(rootExact);
+        if (!reached.has(solNextKey(root, cached))) {
+          resolve({ move: cached, solved: true, cached: true, nodes: 0 });
+          return;
+        }
+        hintSolutionCache.delete(rootExact);
+      }
+
+      // Never suggest a move that merely returns to a position already seen
+      // in this deal: hints must make progress, not oscillate back and forth.
+      const rootMoves = solGenMoves(root).filter((mv) => !reached.has(solNextKey(root, mv)));
+      if (!rootMoves.length) {
+        resolve({ move: null, solved: false, nodes: 0 });
+        return;
+      }
+      rootMoves.sort((a, b) => b.score - a.score);
+      const fallback = rootMoves[0];
+
+      const started = performance.now();
+      let nodes = 0;
+      const visited = new Map();
+      const stack = [];
+      const rootKey = solCanonical(root);
+      visited.set(rootKey, 0);
+      stack.push({
+        state: root,
+        exactKey: rootExact,
+        depth: 0,
+        moves: rootMoves,
+        idx: 0,
+        via: null,
+      });
+
+      const finishWithFallback = () => {
+        resolve({ move: fallback, solved: false, nodes });
+      };
+
+      function runSlice() {
+        if (isCancelled()) {
+          resolve(null);
+          return;
+        }
+        const sliceStart = performance.now();
+        while (stack.length) {
+          nodes += 1;
+          if ((nodes & 15) === 0) {
+            const now = performance.now();
+            if (now - started > HINT_SEARCH_BUDGET_MS) {
+              finishWithFallback();
+              return;
+            }
+            if (now - sliceStart > 10) {
+              window.setTimeout(runSlice, 0);
+              return;
+            }
+          }
+
+          const frame = stack[stack.length - 1];
+          if (frame.idx >= frame.moves.length) {
+            stack.pop();
+            continue;
+          }
+          const mv = frame.moves[frame.idx];
+          frame.idx += 1;
+
+          const rawChild =
+            mv.type === "dragon"
+              ? solApplyDragon(frame.state, mv.color, mv.target)
+              : solApplyPlain(frame.state, mv.from, mv.to);
+          const child = solNormalize(rawChild);
+
+          if (solIsWin(child)) {
+            for (let i = 0; i < stack.length; i += 1) {
+              const nextMove = i === stack.length - 1 ? mv : stack[i + 1].via;
+              solCacheMove(stack[i].exactKey, nextMove);
+            }
+            const firstMove = stack.length > 1 ? stack[1].via : mv;
+            resolve({ move: firstMove, solved: true, nodes });
+            return;
+          }
+
+          const childKey = solCanonical(child);
+          if (reached.has(childKey)) continue;
+          const depth = frame.depth + 1;
+          const prev = visited.get(childKey);
+          if (prev !== undefined && prev <= depth) continue;
+          visited.set(childKey, depth);
+          const childMoves = solGenMoves(child);
+          if (!childMoves.length) continue;
+          childMoves.sort((a, b) => b.score - a.score);
+          stack.push({
+            state: child,
+            exactKey: solExactKey(child),
+            depth,
+            moves: childMoves,
+            idx: 0,
+            via: mv,
+          });
+        }
+        finishWithFallback();
+      }
+
+      runSlice();
+    });
+  }
+
   function clearHintVisuals() {
     for (const el of els.values()) el.classList.remove("is-hint-source");
     for (const el of slotEls.values()) el.classList.remove("is-hint-target");
@@ -1638,7 +2173,16 @@
     if (slot) slot.classList.add("is-hint-target");
   }
 
+  function cancelHintSearch() {
+    state.hintRequestId += 1;
+    if (state.hintBusy) {
+      state.hintBusy = false;
+      if (ui.btnHint) ui.btnHint.classList.remove("is-thinking");
+    }
+  }
+
   function clearHint() {
+    cancelHintSearch();
     if (state.hintTimer) {
       window.clearTimeout(state.hintTimer);
       state.hintTimer = null;
@@ -1648,14 +2192,25 @@
     clearHintVisuals();
   }
 
-  // Picks the most useful legal move: collect ready dragons first, then home
-  // moves, freeing a spare cell, building on a tableau column, etc.
-  function findHintMove() {
+  function isMoveRepeating(move) {
+    if (!move || !state.reachedKeys.size) return false;
+    const root = solNormalize(currentSolverState());
+    let mv = move;
+    if (move.type === "dragon") {
+      const info = dragonStatus(move.color);
+      if (info.status !== "ready") return true;
+      mv = { type: "dragon", color: move.color, target: info.target };
+    }
+    return state.reachedKeys.has(solNextKey(root, mv));
+  }
+
+  function findFallbackHintMove() {
     const moves = listLegalMoves();
     if (!moves.length) return null;
     let best = null;
     let bestScore = -Infinity;
     for (const move of moves) {
+      if (isMoveRepeating(move)) continue;
       let score = 0;
       if (move.type === "dragon") {
         score = 1000;
@@ -1690,36 +2245,90 @@
     return best;
   }
 
-  function requestHint() {
-    if (state.phase !== "idle" || state.manualOpen || state.overlayKind) return;
-    clearSelection();
-    clearHint();
-    const move = findHintMove();
-    if (!move) {
-      sound.invalid();
-      return;
+  function findMatchingLegalMove(move) {
+    if (!move) return null;
+    const legal = listLegalMoves();
+    for (const lm of legal) {
+      if (move.type === "dragon" && lm.type === "dragon" && lm.color === move.color) return lm;
+      if (
+        move.type === "move" &&
+        lm.type === "move" &&
+        lm.from.zone === move.from.zone &&
+        lm.from.index === move.from.index &&
+        lm.from.cardIndex === move.from.cardIndex &&
+        lm.to.zone === move.to.zone &&
+        lm.to.index === move.to.index
+      ) {
+        return lm;
+      }
     }
+    return null;
+  }
+
+  function applyHintMove(move) {
     if (move.type === "dragon") {
       const info = dragonStatus(move.color);
-      if (info.status !== "ready") {
-        sound.tap();
-        return;
-      }
+      if (info.status !== "ready") return false;
       state.hint = { type: "dragon", color: move.color, target: info.target };
     } else {
       const cards = zoneCards(move.from.zone, move.from.index);
+      if (!cards || !cards.length) return false;
       const cardIds =
         move.from.zone === "tray"
           ? cards.slice(move.from.cardIndex)
           : [cards[move.from.cardIndex || 0]];
+      if (cardIds.some((id) => !id)) return false;
       state.hint = { type: "move", cardIds, dest: { zone: move.to.zone, index: move.to.index } };
     }
     updateHintVisuals();
-    sound.tap();
     state.hintTimer = window.setTimeout(() => {
       state.hintTimer = null;
       clearHint();
-    }, 5000);
+    }, 6000);
+    return true;
+  }
+
+  async function requestHint() {
+    if (state.phase !== "idle" || state.manualOpen || state.overlayKind || state.hintBusy) return;
+    clearSelection();
+    clearHint();
+    const requestId = ++state.hintRequestId;
+    const gen = state.generation;
+    state.hintBusy = true;
+    if (ui.btnHint) ui.btnHint.classList.add("is-thinking");
+    let result = null;
+    try {
+      result = await solSearchHint(currentSolverState(), requestId, gen);
+    } catch (error) {
+      result = null;
+    }
+    if (requestId !== state.hintRequestId) return;
+    state.hintBusy = false;
+    if (ui.btnHint) ui.btnHint.classList.remove("is-thinking");
+    if (gen !== state.generation || state.phase !== "idle" || state.manualOpen || state.overlayKind) return;
+    let move = result && result.move ? findMatchingLegalMove(result.move) : null;
+    if (move && isMoveRepeating(move)) move = null;
+    if (!move) move = findFallbackHintMove();
+    if (!move) {
+      sound.invalid();
+      announce(
+        state.lang === "ru"
+          ? "Полезных ходов не осталось — попробуйте RETRY DEAL."
+          : "No useful moves left — try RETRY DEAL."
+      );
+      if (ui.btnHint) {
+        ui.btnHint.classList.remove("is-empty");
+        void ui.btnHint.offsetWidth;
+        ui.btnHint.classList.add("is-empty");
+        window.setTimeout(() => ui.btnHint && ui.btnHint.classList.remove("is-empty"), 620);
+      }
+      return;
+    }
+    if (!applyHintMove(move)) {
+      sound.invalid();
+      return;
+    }
+    sound.tap();
   }
 
   function updateWinCountDisplay(bump = false) {
@@ -1939,6 +2548,7 @@
   async function startNewGame(seedInput) {
     const gen = ++state.generation;
     clearHint();
+    hintSolutionCache.clear();
     clearTimers();
     cancelAllCardAnimations();
     hideBoardOverlay();
@@ -1960,6 +2570,7 @@
     state.hoverDest = null;
     state.dead = false;
     state.overlayKind = null;
+    state.reachedKeys.clear();
     state.phase = "dealing";
 
     resetCardElements();
@@ -2182,6 +2793,7 @@
 
     if (gen !== state.generation) return;
 
+    state.reachedKeys.add(currentPositionKey());
     syncCardPositions();
     updateAll();
 
