@@ -955,6 +955,19 @@ button:focus-visible {
 #btn-instructions { left: 794px; }
 #btn-new-game { left: 1040px; }
 
+#btn-hint.is-armed {
+  filter: brightness(1.08);
+  border-color: rgba(246, 220, 157, 0.7);
+  box-shadow:
+    0 0 0 1px rgba(255, 236, 186, 0.22),
+    0 0 16px rgba(255, 214, 112, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+#btn-hint.is-armed .chip-btn__label {
+  color: #ffe8b5;
+}
+
 #btn-hint.is-thinking {
   filter: brightness(1.08);
 }
